@@ -30,6 +30,11 @@
   3. **網羅性の報告**: 報告時にはどのファイルを対象にし、残存確認を実施して全件対応が完了したことを明確に示すこと。
 - **フロントエンド DOM 操作・レイアウト変更 & 画面スクリプトにおける `jhtml.browser.js` の利用義務**:
   HTMLファイルや jhtml（`*.mt.html`）ファイルなどにおいて、ブラウザ JavaScript で**「レイアウトの変更を行う＝DOM操作」**（動的DOM生成・挿入、スタイル・表示切り替え、イベント登録、API通信、フォーム入出力、進捗ポーリング等）を実装・改修する際は、生の `document.getElementById` や生 `fetch`、インライン `onclick`、独自 `escapeHtml` などをベタ書きせず、必ず `<script src="/js/jhtml.browser.js"></script>` を読み込み、`jhtml.html`, `jhtml.$`, `jhtml.refs`, `jhtml.on`, `jhtml.api`, `jhtml.form`, `jhtml.show/hide`, `jhtml.poll` などの提供ユーティリティを利用すること。
+- **BOLA/IDOR対策の義務付け（オブジェクトレベル認可の徹底）**:
+  昨今API・Webアプリの情報漏えいで最大の原因となっている **BOLA (Broken Object Level Authorization) / IDOR (不適切な直接オブジェクト参照)** を防ぐため、ID指定でリソース（注文、ユーザー情報、ファイル、請求書など）を取得・更新・削除するエンドポイントでは、**「ログイン済みか」「ロールがあるか」だけでなく、必ず「リクエスト者が対象リソースの所有者またはアクセス権者か」の検証を義務付ける**。
+  - リソース操作エンドポイントの実装時は、`$loadLib("objectAuth.js")`（または `rbac.js`）の `requireOwnership(resource, options)` や `checkOwnership(user, resource, options)` を必ず適用すること。
+  - 他人のリソースへの不正アクセス検知時は、攻撃者にリソースIDの存在有無を推測させないため `notFoundOnDenied: true`（404 Not Found 返却）の利用を推奨する。
+  - S3Tableや検索クエリで一覧・検索を行う際も、全件漏洩を防ぐため `objectAuth.scopeFilter(filter, { tenantField, ... })` を活用して安全に所有者・テナント境界を注入すること。
 - **LLRT 互換性の維持**: Lambda 実行環境である LLRT の制約に従うこと（`for-await-of` 構文を避け `transformToString()` 等を使用、未サポート Node.js API を使わない）。
 
 # minto フレームワーク原則 & アーキテクチャ
@@ -80,7 +85,8 @@ minto の `*.mt.js` / `*.mt.html` (JHTML) 内では以下のヘルパーが事�
 ### 2. `auth`（認証・認可 & セキュリティ）
 - **`session.js`**: S3 ベースセッション管理（Cookie 自動連携、1 実行毎キャッシュ内蔵、セッション固定化攻撃対策 `regenerateCookie()` 提供）。設定は `conf/session.json`（`bucket`, `prefix`, `timeoutMin`, `samesite`, `secure`, `region`）で管理。本番環境でのセキュアクッキー（`secure: true`）やSameSite（`lax`/`strict`/`none`）属性に対応。
 - **`csrf.js`**: CSRF トークン生成・検証。HMAC 署名シークレットは環境変数 `CSRF_SECRET` で管理（本番運用では必ず設定）。
-- **`rbac.js`**: ロールベース認可（`hasRole`, `hasPermission`, `routeGuard`、ロール階層継承）。
+- **`rbac.js`**: ロールベース認可（`hasRole`, `hasPermission`, `routeGuard`、ロール階層継承、`checkOwnership` / `requireOwnership` 統合）。
+- **`objectAuth.js`**: オブジェクトレベル認可（BOLA / IDOR 防止ガード `requireOwnership(resource, options)`、所有権検証 `checkOwnership`、存在隠蔽404対応、マルチテナント境界チェック、全件漏洩防止用クエリスコープ注入 `scopeFilter`）。
 - **`apiKey.js`**: APIキー / Bearerトークン認証ガード（定数時間比較、`apiKey.guard()`）。
 - **`webhookSig.js`**: Webhook HMAC署名検証ガード（GitHub/Stripe/Slack対応、`webhookSig.guard()`）。
 - **`rateLimit.js`**: 固定費0円の軽量インメモリレートリミット（429ガード、`rateLimit.guard()`）。

@@ -874,4 +874,102 @@ exports.handler = async function() {
 };
 ```
 
+# ◆◆◆ objectAuth.js ◆◆◆
+
+オブジェクトレベル認可 (BOLA/IDOR 対策: Broken Object Level Authorization / Insecure Direct Object References) ヘルパーモジュールです。
+
+昨今のAPIやWebアプリケーションにおける情報漏えいインシデントの多くは、認証（ログイン済みか）や機能認可（管理者かユーザーか）が正しくても、「リクエストしたユーザーが、指定されたIDのリソース（注文・プロフィール・ファイル・請求書等）を所有しているか」の検証が抜けていること（BOLA/IDOR）に起因します。
+
+本モジュールは、リソースの所有権・所属テナント境界・属性ベースポリシーの検証ガードを提供し、他人のリソースへの不正な閲覧・更新・削除を遮断します。`$loadLib("rbac.js")` 経由でも統合して呼び出すことが可能です。
+
+---
+
+## 主な機能
+
+- **リソース所有権の自動検証**: `userId`, `ownerId`, `accountId`, `createdBy` などの識別子を現在セッションのユーザーと突合。
+- **マルチテナント境界チェック**: `tenantId`, `orgId` などの企業・組織・ワークスペースID境界を検証。
+- **管理者バイパス対応**: `admin` ロールまたは `admin.js` による管理者は、リソース所有権チェックを安全にバイパス可能（`allowAdmin: true` デフォルト）。
+- **存在隠蔽（404 Not Found）対応**: 攻撃者に「指定したIDのリソースが存在するかどうか」を特定させないための `notFoundOnDenied: true` オプション。
+- **カスタムポリシー (ABAC)**: `policy: (user, resource) => boolean` による柔軟な属性ベース認可ルールに対応。
+- **クエリスコープ注入 (`scopeFilter`)**: S3Tableや検索クエリに、ユーザーIDやテナントID条件を自動付加して全件漏洩を根本防止。
+
+---
+
+## エクスポート
+
+| 関数 | 説明 |
+|---|---|
+| `exports.checkOwnership(user, resource, options)` | 指定ユーザーがリソースの所有者・アクセス権者か判定 (`boolean`) |
+| `exports.requireOwnership(resource, options)` | リクエストユーザーのリソース所有権を検証し、違反時は 403 (または 404/401) を自動設定して `false` を返却するガード |
+| `exports.scopeFilter(baseFilter, options)` | クエリやS3Tableのフィルタに所有者ID・テナントIDスコープを安全に自動注入 |
+| `exports.getUser()` | 現在のセッションからログインユーザー情報を取得 |
+| `exports.isAdminUser(user)` | ユーザーが管理者（`admin` ロールまたは `admin.js`）であるか判定 |
+
+---
+
+## 使用例
+
+### 1. リソース取得時のBOLA/IDOR防止ガード (`*.mt.js`)
+
+```javascript
+const objectAuth = $loadLib("objectAuth.js");
+// または const rbac = $loadLib("rbac.js");
+
+exports.handler = async function() {
+    const orderId = $request().params().id;
+    const order = await s3Table.get("orders", orderId);
+
+    // BOLA/IDORガード: 注文データの所有者（userId）とログインユーザーを照合
+    // 違反時は自動的に 403 Forbidden（または 404 Not Found）が設定され false が返る
+    const allowed = await objectAuth.requireOwnership(order, {
+        ownerField: "userId",       // 省略時も ["userId", "ownerId", ...] を自動検索
+        notFoundOnDenied: true      // 攻撃者に注文IDの存在を悟らせないため 404 を返す
+    });
+
+    if (!allowed) {
+        return false;
+    }
+
+    return order;
+};
+```
+
+### 2. マルチテナント環境での組織境界チェック
+
+```javascript
+const objectAuth = $loadLib("objectAuth.js");
+
+exports.handler = async function() {
+    const docId = $request().params().id;
+    const document = await s3Table.get("documents", docId);
+
+    // 自社の所属テナント（tenantId）のリソースのみアクセスを許可
+    const allowed = await objectAuth.requireOwnership(document, {
+        tenantField: "tenantId",
+        allowAdmin: true // システム管理者はテナント横断閲覧を許可
+    });
+
+    if (!allowed) return false;
+
+    return document;
+};
+```
+
+### 3. 一覧取得時のスコープ注入 (データ漏洩の根本防止)
+
+```javascript
+const objectAuth = $loadLib("objectAuth.js");
+
+exports.handler = async function() {
+    // ユーザーIDやテナントIDをフィルタ条件に自動付加
+    const safeFilter = await objectAuth.scopeFilter({ status: "active" }, {
+        tenantField: "tenantId"
+    });
+    // safeFilter: { status: "active", userId: "...", tenantId: "..." }
+
+    const list = await s3Table.find("orders", safeFilter);
+    return list;
+};
+```
+
 # ◆◆◆ EOF ◆◆◆

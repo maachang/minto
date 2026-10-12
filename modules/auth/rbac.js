@@ -39,6 +39,19 @@
         return _admin;
     };
 
+    // objectAuthモジュール(遅延ロード: BOLA/IDOR対策).
+    let _objectAuth = null;
+    const _getObjectAuth = function () {
+        if (_objectAuth == null) {
+            try {
+                _objectAuth = $loadLib("objectAuth.js");
+            } catch (e) {
+                _objectAuth = null;
+            }
+        }
+        return _objectAuth;
+    };
+
     // [conf] RBAC設定ファイル名.
     const _CONF_NAME = "rbac.json";
 
@@ -365,13 +378,43 @@
             return true;
         };
 
+        // オブジェクトレベル認可 (BOLA/IDOR対策) 所有権チェック
+        const checkOwnership = async function (user, resource, options) {
+            const oa = _getObjectAuth();
+            if (oa && typeof oa.checkOwnership === "function") {
+                return await oa.checkOwnership(user, resource, options);
+            }
+            return false;
+        };
+
+        // オブジェクトレベル認可 (BOLA/IDOR対策) 所有権要求ガード
+        const requireOwnership = async function (resource, options) {
+            const oa = _getObjectAuth();
+            if (oa && typeof oa.requireOwnership === "function") {
+                return await oa.requireOwnership(resource, options);
+            }
+            return false;
+        };
+
+        // オブジェクトレベル認可 (BOLA/IDOR対策) スコープフィルタ注入
+        const scopeFilter = async function (baseFilter, options) {
+            const oa = _getObjectAuth();
+            if (oa && typeof oa.scopeFilter === "function") {
+                return await oa.scopeFilter(baseFilter, options);
+            }
+            return baseFilter || {};
+        };
+
         return {
             getUser: getUser,
             hasRole: hasRole,
             hasPermission: hasPermission,
             can: hasPermission,
             requireRole: requireRole,
-            requirePermission: requirePermission
+            requirePermission: requirePermission,
+            checkOwnership: checkOwnership,
+            requireOwnership: requireOwnership,
+            scopeFilter: scopeFilter
         };
     };
 
@@ -383,4 +426,7 @@
     exports.can = _defaultInstance.can;
     exports.requireRole = _defaultInstance.requireRole;
     exports.requirePermission = _defaultInstance.requirePermission;
+    exports.checkOwnership = _defaultInstance.checkOwnership;
+    exports.requireOwnership = _defaultInstance.requireOwnership;
+    exports.scopeFilter = _defaultInstance.scopeFilter;
 })();

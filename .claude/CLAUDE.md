@@ -32,6 +32,11 @@ minto（llrtを使ったAWS Lambda軽量化） は、軽量化モジュール ll
   3. **網羅性の報告**: 報告時にはどのファイルを対象にし、残存確認を実施して全件対応が完了したことを明確に示すこと。
 - **フロントエンド DOM 操作・レイアウト変更 & 画面スクリプトにおける `jhtml.browser.js` の利用義務**:
   HTMLファイルや jhtml（`*.mt.html`）ファイルなどにおいて、ブラウザ JavaScript で**「レイアウトの変更を行う＝DOM操作」**（動的DOM生成・挿入、スタイル・表示切り替え、イベント登録、API通信、フォーム入出力、進捗ポーリング等）を実装・改修する際は、生の `document.getElementById` や生 `fetch`、インライン `onclick`、独自 `escapeHtml` などをベタ書きせず、必ず `<script src="/js/jhtml.browser.js"></script>` を読み込み、`jhtml.html`, `jhtml.$`, `jhtml.refs`, `jhtml.on`, `jhtml.api`, `jhtml.form`, `jhtml.show/hide`, `jhtml.poll` などの提供ユーティリティを利用すること。
+- **BOLA/IDOR対策の義務付け（オブジェクトレベル認可の徹底）**:
+  昨今API・Webアプリの情報漏えいで最大の原因となっている **BOLA (Broken Object Level Authorization) / IDOR (不適切な直接オブジェクト参照)** を防ぐため、ID指定でリソース（注文、ユーザー情報、ファイル、請求書など）を取得・更新・削除するエンドポイントでは、**「ログイン済みか」「ロールがあるか」だけでなく、必ず「リクエスト者が対象リソースの所有者またはアクセス権者か」の検証を義務付ける**。
+  - リソース操作エンドポイントの実装時は、`$loadLib("objectAuth.js")`（または `rbac.js`）の `requireOwnership(resource, options)` や `checkOwnership(user, resource, options)` を必ず適用すること。
+  - 他人のリソースへの不正アクセス検知時は、攻撃者にリソースIDの存在有無を推測させないため `notFoundOnDenied: true`（404 Not Found 返却）の利用を推奨する。
+  - S3Tableや検索クエリで一覧・検索を行う際も、全件漏洩を防ぐため `objectAuth.scopeFilter(filter, { tenantField, ... })` を活用して安全に所有者・テナント境界を注入すること。
 
 # プロジェクトタイプ
 
