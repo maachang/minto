@@ -13,7 +13,7 @@
 (function () {
     'use strict';
 
-    const crypto = $require("crypto");
+    const crypto = typeof $require === 'function' ? $require('crypto') : require('node:crypto');
 
     // 署名アルゴリズム(HMAC).
     const _HASH_ALGO = "sha256";
@@ -55,8 +55,17 @@
     // b 比較対象の文字列を設定します.
     // 戻り値: 一致する場合true.
     const _timingSafeEqual = function (a, b) {
-        if (typeof a != "string" || typeof b != "string" ||
-            a.length != b.length) {
+        if (typeof a != "string" || typeof b != "string") {
+            return false;
+        }
+        try {
+            const bufA = Buffer.from(a, "utf-8");
+            const bufB = Buffer.from(b, "utf-8");
+            if (bufA.length === bufB.length && typeof crypto.timingSafeEqual === "function") {
+                return crypto.timingSafeEqual(bufA, bufB);
+            }
+        } catch (_) {}
+        if (a.length != b.length) {
             return false;
         }
         let diff = 0;
@@ -84,6 +93,9 @@
     //                    用途に応じた値を明示的に指定すること).
     // 戻り値: JWTトークン文字列が返却されます.
     exports.sign = function (payload, secret, options) {
+        if (secret == null || typeof secret !== "string" || secret === "") {
+            throw new Error("secret must be a non-empty string.");
+        }
         if (options == undefined || options.expiresIn == undefined) {
             throw new Error("options.expiresIn is required.");
         }
@@ -101,6 +113,44 @@
         return headerPayload + "." + _sign(headerPayload, secret);
     };
 
+    // トークン失効リスト (JTI または Token Hash -> 失効日時ms)
+    const _revocationStore = new Map();
+
+    /**
+     * トークンまたはJTIを失効リストに追加 (Revoke)
+     * @param {string} tokenOrJti トークン全体または payload.jti
+     * @param {number} [expiresInSec=86400] 失効リストに保持する秒数 (未指定時24時間)
+     */
+    const revoke = function (tokenOrJti, expiresInSec = 86400) {
+        if (!tokenOrJti || typeof tokenOrJti !== "string") return;
+        const now = Date.now();
+        const expireAt = now + (expiresInSec * 1000);
+        _revocationStore.set(tokenOrJti, expireAt);
+
+        // キャッシュ肥大化防止
+        if (_revocationStore.size > 10000) {
+            for (const [k, v] of _revocationStore.entries()) {
+                if (v <= now) _revocationStore.delete(k);
+            }
+        }
+    };
+
+    /**
+     * トークンまたはJTIが失効しているか確認
+     * @param {string} tokenOrJti 
+     * @returns {boolean}
+     */
+    const isRevoked = function (tokenOrJti) {
+        if (!tokenOrJti || typeof tokenOrJti !== "string") return false;
+        const expireAt = _revocationStore.get(tokenOrJti);
+        if (!expireAt) return false;
+        if (expireAt <= Date.now()) {
+            _revocationStore.delete(tokenOrJti);
+            return false;
+        }
+        return true;
+    };
+
     // JWTトークンを検証.
     // token 検証対象のトークン文字列を設定します.
     // secret 署名検証用の共通鍵(文字列)を設定します(sign時と同じ値).
@@ -114,6 +164,9 @@
             options = {};
         }
         try {
+            if (secret == null || typeof secret !== "string" || secret === "") {
+                throw new Error("secret must be a non-empty string.");
+            }
             if (typeof token != "string") {
                 throw new Error("token must be a string.");
             }
@@ -121,18 +174,29 @@
             if (parts.length != 3) {
                 throw new Error("Invalid JWT format.");
             }
+            // ヘッダーのアルゴリズムを検証 (HS256 以外の不正なアルゴリズムや "none" 攻撃を遮断)
+            const header = JSON.parse(_base64urlDecode(parts[0]).toString("utf-8"));
+            if (!header || header.alg !== "HS256") {
+                throw new Error("Unsupported JWT algorithm: " + (header ? header.alg : "unknown"));
+            }
             const headerPayload = parts[0] + "." + parts[1];
             const expectSign = _sign(headerPayload, secret);
             if (!_timingSafeEqual(expectSign, parts[2])) {
                 throw new Error("JWT signature mismatch.");
             }
             const payload = JSON.parse(_base64urlDecode(parts[1]).toString("utf-8"));
-            if (payload.exp != undefined) {
-                const nowSec = Math.floor(Date.now() / 1000);
-                if (nowSec >= payload.exp) {
-                    throw new Error("JWT expired.");
-                }
+            const nowSec = Math.floor(Date.now() / 1000);
+            if (payload.nbf != undefined && nowSec < payload.nbf) {
+                throw new Error("JWT not active yet.");
             }
+            if (payload.exp != undefined && nowSec >= payload.exp) {
+                throw new Error("JWT expired.");
+            }
+            // 失効チェック (トークン全体 または payload.jti)
+            if (isRevoked(token) || (payload.jti && isRevoked(payload.jti))) {
+                throw new Error("JWT has been revoked.");
+            }
+
             return payload;
         } catch (e) {
             if (options.noError == false) {
@@ -141,4 +205,8 @@
             return null;
         }
     };
+
+    // 失効管理関数のエクスポート
+    exports.revoke = revoke;
+    exports.isRevoked = isRevoked;
 })();
