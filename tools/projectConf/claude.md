@@ -35,6 +35,14 @@
   - リソース操作エンドポイントの実装時は、`$loadLib("objectAuth.js")`（または `rbac.js`）の `requireOwnership(resource, options)` や `checkOwnership(user, resource, options)` を必ず適用すること。
   - 他人のリソースへの不正アクセス検知時は、攻撃者にリソースIDの存在有無を推測させないため `notFoundOnDenied: true`（404 Not Found 返却）の利用を推奨する。
   - S3Tableや検索クエリで一覧・検索を行う際も、全件漏洩を防ぐため `objectAuth.scopeFilter(filter, { tenantField, ... })` を活用して安全に所有者・テナント境界を注入すること。
+- **ブルートフォース・クレデンシャルスタッフィング対策（アカウントロック & レートリミット）**:
+  ログイン、パスワードリセット、認証コード入力等のセキュリティ境界では、総当たり攻撃やリスト型攻撃（Credential Stuffing）を防ぐため、`$loadLib("lockout.js")` または `$loadLib("rateLimit.js")` を必ず適用すること。
+  - 認証失敗時は `await lockout.recordFailure(username)` を呼び出し、連続失敗時にアカウントを自動ロック（一定時間 429 またはエラー返却）。
+  - IP単位の大量試行やエンドポイントへの集中DoSには `rateLimit.guard()` または `lockout.check(ip, 'ip')` を適用して遮断すること。
+- **外部リクエストにおけるSSRF（Server-Side Request Forgery）防御**:
+  Webhook送信や外部API呼び出し、ユーザー指定URLの取得など外部HTTP通信を行う際は、AWSメタデータエンドポイント（`169.254.169.254`）やローカル/プライベートIP（`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16` 等）への内部侵入・認証情報搾取を防ぐため、`$loadLib("http.js")` の `ssrfProtection: true` オプションまたは `validateUrlForSsrf(url)` を利用すること。
+- **定数時間比較によるタイミング攻撃対策**:
+  APIキー、HMAC署名、認証トークン、パスワード照合などの機密文字列の一致検証には、通常の `===` による文字列比較（文字単位で不一致時に早期リターンしタイミング推測を許す）を行わず、必ず `$loadLib("encrypt.js")` の `timingSafeEqual(a, b)` を使用すること。
 - **LLRT 互換性の維持**: Lambda 実行環境である LLRT の制約に従うこと（`for-await-of` 構文を避け `transformToString()` 等を使用、未サポート Node.js API を使わない）。
 
 # minto フレームワーク原則 & アーキテクチャ
@@ -87,11 +95,12 @@ minto の `*.mt.js` / `*.mt.html` (JHTML) 内では以下のヘルパーが事�
 - **`csrf.js`**: CSRF トークン生成・検証。HMAC 署名シークレットは環境変数 `CSRF_SECRET` で管理（本番運用では必ず設定）。
 - **`rbac.js`**: ロールベース認可（`hasRole`, `hasPermission`, `routeGuard`、ロール階層継承、`checkOwnership` / `requireOwnership` 統合）。
 - **`objectAuth.js`**: オブジェクトレベル認可（BOLA / IDOR 防止ガード `requireOwnership(resource, options)`、所有権検証 `checkOwnership`、存在隠蔽404対応、マルチテナント境界チェック、全件漏洩防止用クエリスコープ注入 `scopeFilter`）。
+- **`lockout.js`**: アカウントロック & IP Auto-ban（クレデンシャルスタッフィングおよびブルートフォース保護。連続失敗制限 `recordFailure`、ロック判定 `check`、段階的バックオフ `exponential: true`）。
 - **`apiKey.js`**: APIキー / Bearerトークン認証ガード（定数時間比較、`apiKey.guard()`）。
 - **`webhookSig.js`**: Webhook HMAC署名検証ガード（GitHub/Stripe/Slack対応、`webhookSig.guard()`）。
 - **`rateLimit.js`**: 固定費0円の軽量インメモリレートリミット（429ガード、`rateLimit.guard()`）。
 - **`password.js`**: パスワードハッシュ化（SHA-256 + salt）。
-- **`jwt.js`**: JWT 署名・検証（HS256）。
+- **`jwt.js`**: JWT 署名・検証（HS256強制、`alg: none` 攻撃遮断、`nbf` 検証、`revoke`/`isRevoked` によるブラックリスト失効管理）。
 - **`cors.js`**: CORS プリフライト / レスポンスヘッダー組み立て。
 
 ### 3. `notification`（ログ & 通知）
@@ -103,9 +112,9 @@ minto の `*.mt.js` / `*.mt.html` (JHTML) 内では以下のヘルパーが事�
 ### 4. `validate` & `util` & `csv` & `sdk`
 - **`modules/util/`**:
   - `dateEx.js`: Date 拡張（時差防止パース、チェーン加減算 `change`・リセット `clear`、フォーマット出力 `toFormatString`/`toString`、期間判定 `between`/`isBetween`）。
-  - `encrypt.js`: WebCrypto AES-256-GCM 可逆暗号化（`encrypt`/`decrypt`）、ランダムトークン（`randomToken`）、ハッシュ（`sha256`/`hmac`）。
+  - `encrypt.js`: WebCrypto AES-256-GCM 可逆暗号化（`encrypt`/`decrypt`）、ランダムトークン（`randomToken`）、ハッシュ（`sha256`/`hmac`）、タイミング攻撃防止（`timingSafeEqual`）。
   - `format.js`: 金額/カンマ（`money`/`comma`）・逆変換（`unmoney`/`uncomma`）、全角半角（`toHalfWidth`/`toFullWidth`）、かな（`toHiragana`/`toKatakana`）、バイト表記（`bytes`）、マスク（`mask`）、切り詰め（`truncate`）、HTMLエスケープ（`escapeHtml`）。
-  - `http.js`: タイムアウト・自動リトライ・クエリ結合付き軽量 HTTP クライアント（`get`/`getJson`/`post`/`postJson`/`put`/`delete`）。
+  - `http.js`: タイムアウト・自動リトライ・クエリ結合付き軽量 HTTP クライアント（`get`/`getJson`/`post`/`postJson`/`put`/`delete`）。SSRF防御オプション（`ssrfProtection: true`、`validateUrlForSsrf`、`isPrivateIp`）によりプライベートIP・クラウドメタデータへの不正通信を遮断。
 - **`validate.js`**: オブジェクトのスキーマ検証。`validate.check(data, schema)` で検証を実施（サポート型: `string`, `int`, `float`, `boolean`, `date` / ルール: `required`, `default`, `minLen`/`maxLen`, `min`/`max`, `range`, `mail`, `url`, `zip`, `tel`, `date`, `time`, `alphaNum`, `pattern`, `enum`, `custom`, `messages`）。
   - **AIバリデーション定義 (`validates/`)**: AIで定義・生成したバリデーションスキーマ（JSモジュール）は `validates/{name}.js` に配置し、エンドポイントから `$loadLib("validates/{name}.js")` で読み込んで `validate.check()` で利用する。
     ```js

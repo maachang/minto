@@ -37,6 +37,14 @@ minto（llrtを使ったAWS Lambda軽量化） は、軽量化モジュール ll
   - リソース操作エンドポイントの実装時は、`$loadLib("objectAuth.js")`（または `rbac.js`）の `requireOwnership(resource, options)` や `checkOwnership(user, resource, options)` を必ず適用すること。
   - 他人のリソースへの不正アクセス検知時は、攻撃者にリソースIDの存在有無を推測させないため `notFoundOnDenied: true`（404 Not Found 返却）の利用を推奨する。
   - S3Tableや検索クエリで一覧・検索を行う際も、全件漏洩を防ぐため `objectAuth.scopeFilter(filter, { tenantField, ... })` を活用して安全に所有者・テナント境界を注入すること。
+- **ブルートフォース・クレデンシャルスタッフィング対策（アカウントロック & レートリミット）**:
+  ログイン、パスワードリセット、認証コード入力等のセキュリティ境界では、総当たり攻撃やリスト型攻撃（Credential Stuffing）を防ぐため、`$loadLib("lockout.js")` または `$loadLib("rateLimit.js")` を必ず適用すること。
+  - 認証失敗時は `await lockout.recordFailure(username)` を呼び出し、連続失敗時にアカウントを自動ロック（一定時間 429 またはエラー返却）。
+  - IP単位の大量試行やエンドポイントへの集中DoSには `rateLimit.guard()` または `lockout.check(ip, 'ip')` を適用して遮断すること。
+- **外部リクエストにおけるSSRF（Server-Side Request Forgery）防御**:
+  Webhook送信や外部API呼び出し、ユーザー指定URLの取得など外部HTTP通信を行う際は、AWSメタデータエンドポイント（`169.254.169.254`）やローカル/プライベートIP（`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16` 等）への内部侵入・認証情報搾取を防ぐため、`$loadLib("http.js")` の `ssrfProtection: true` オプションまたは `validateUrlForSsrf(url)` を利用すること。
+- **定数時間比較によるタイミング攻撃対策**:
+  APIキー、HMAC署名、認証トークン、パスワード照合などの機密文字列の一致検証には、通常の `===` による文字列比較（文字単位で不一致時に早期リターンしタイミング推測を許す）を行わず、必ず `$loadLib("encrypt.js")` の `timingSafeEqual(a, b)` を使用すること。
 
 # プロジェクトタイプ
 
