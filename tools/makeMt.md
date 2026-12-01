@@ -58,7 +58,7 @@ mkmt [PROJECT NAME]
 ## テンプレートファイルについて
 
 `package.json`・`.claude/CLAUDE.md`は、`tools/projectConf/`配下に置かれた
-テンプレートファイル(`package.json`、`claude.md`)から生成されます。
+テンプレートファイル(`package.json`、`CLAUDE.md`)から生成されます。
 テンプレート内の`${PROJECT_NAME}`のような`${変数名}`は、生成時にプロジェクト名等へ
 置き換えられます。
 

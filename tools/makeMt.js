@@ -16,7 +16,7 @@
     // mintoUtil.
     const mintoUtil = require("./mintoUtil.js");
 
-    // プロジェクト生成テンプレートファイル(package.json, claude.md等)の
+    // プロジェクト生成テンプレートファイル(package.json, CLAUDE.md等)の
     // 配置先ディレクトリ. 編集して雛形の内容を変更できるようにするため、
     // ハードコードせずファイルとして切り出している.
     const _PROJECT_CONF_DIR = path.join(__dirname, "projectConf");
@@ -142,7 +142,7 @@
         );
     }
 
-    // .claude/CLAUDE.md を作成(tools/projectConf/claude.md テンプレートより).
+    // .claude/CLAUDE.md を作成(tools/projectConf/CLAUDE.md テンプレートより).
     // Claude Codeがセッション開始時に自動的に読み込む、プロジェクト固有情報
     // ファイルの雛形.
     const createClaudeMd = function (projectName) {
@@ -154,7 +154,7 @@
         createDir(claudeDir);
         fs.writeFileSync(
             claudeDir + "/CLAUDE.md",
-            renderTemplate("claude.md", { PROJECT_NAME: projectName })
+            renderTemplate("CLAUDE.md", { PROJECT_NAME: projectName })
         );
     }
 
